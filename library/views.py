@@ -1,8 +1,12 @@
+from datetime import timedelta
+from django.utils import timezone
+from rest_framework.decorators import action
+
 from rest_framework import viewsets, status
 from rest_framework.response import Response
 from .models import Author, Book, Member, Loan
 from .serializers import AuthorSerializer, BookSerializer, MemberSerializer, LoanSerializer
-from rest_framework.decorators import action
+# from rest_framework.decorators import action
 from django.utils import timezone
 from .tasks import send_loan_notification
 
@@ -11,7 +15,7 @@ class AuthorViewSet(viewsets.ModelViewSet):
     serializer_class = AuthorSerializer
 
 class BookViewSet(viewsets.ModelViewSet):
-    queryset = Book.objects.all()
+    queryset = Book.objects.select_related('author').all()
     serializer_class = BookSerializer
 
     @action(detail=True, methods=['post'])
@@ -52,3 +56,31 @@ class MemberViewSet(viewsets.ModelViewSet):
 class LoanViewSet(viewsets.ModelViewSet):
     queryset = Loan.objects.all()
     serializer_class = LoanSerializer
+
+
+    @action(detail=True, methods=['post'])
+    def extend_due_date(self, request, pk=None):
+
+        loan = self.get_object()
+        today = timezone.new().date()
+
+        if loan.is_returned:
+            return Response({'error': 'Loan already returned'},  status=status.HTTP_400_BAD_REQUEST)
+        if loan.due_date < today:
+            return Response({'error','Cannot extend an overdue laon'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            additional_days = request.data.get('additional_days')
+            if additional_days is None:
+                return Response({'error', 'additional days are required'}, status=status.HTTP_400_BAD_REQUEST)
+            additional_days = int(additional_days)
+        except (TypeError, ValueError):
+            return Response({'error', 'additional must be integer'}, status=status.HTTP_400_BAD_REQUEST)
+        if additional_days < 1:
+            return Response({'error', 'additional_days must be a positive integer'})        
+        
+        loan.due_date += timedata(days=additional_days)
+        loan.save(update_fields=['due_date'])
+        serializer = self.get_serializer(loan)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+    
